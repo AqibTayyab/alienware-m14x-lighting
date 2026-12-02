@@ -1,0 +1,15 @@
+[Unit]
+Description=Re-apply AlienFX lighting theme after suspend/hibernate (Alienware M14x R3)
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+ConditionPathExists=/usr/local/bin/alienfx
+
+[Service]
+Type=oneshot
+User=__USER__
+Environment=HOME=__HOME__
+Environment=XDG_CONFIG_HOME=__HOME__/.config
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/local/bin/alienfx -t mytheme
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

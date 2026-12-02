@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="340" viewBox="0 0 900 340" role="img" aria-label="alienware-m14x-lighting: Full lighting control for the Alienware M14x R3 on Linux.">
+<title>alienware-m14x-lighting</title>
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff3b3b"/><stop offset="0.5" stop-color="#ff9a9a"/><stop offset="1" stop-color="#ff3b3b"/>
+<animateTransform attributeName="gradientTransform" type="translate" from="-1 0" to="1 0" dur="6s" repeatCount="indefinite"/></linearGradient>
+<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3b3b" stop-opacity=".9"/><stop offset="1" stop-color="#ff9a9a" stop-opacity=".25"/></linearGradient>
+<radialGradient id="glow" cx="0.85" cy="0.1" r="0.8"><stop offset="0" stop-color="#ff3b3b" stop-opacity=".22"/><stop offset="1" stop-color="#ff3b3b" stop-opacity="0"/></radialGradient>
+</defs>
+<style>
+.mono{font:16px ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}
+.title{font:800 50px 'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif;letter-spacing:-1px}
+.tag{font:400 18px 'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif}
+.pulse{animation:pulse 3s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes t0{0%,7.14%{width:0}19.32%,93%{width:323.8px}97%,100%{width:0}}
+.c0{animation:t0 14.0s steps(33) infinite}
+@keyframes r0{0%,7.14%{transform:translateX(0);opacity:1}19.32%{transform:translateX(298.5px);opacity:1}20.82%,100%{transform:translateX(298.5px);opacity:0}}
+.r0{animation:r0 14.0s steps(31) infinite}
+@keyframes o1{0%,24.32%{opacity:0;transform:translateY(4px)}26.82%,93%{opacity:1;transform:none}97%,100%{opacity:0}}
+.o1{animation:o1 14.0s ease-out infinite}
+@keyframes o2{0%,30.39%{opacity:0;transform:translateY(4px)}32.89%,93%{opacity:1;transform:none}97%,100%{opacity:0}}
+.o2{animation:o2 14.0s ease-out infinite}
+@keyframes o3{0%,36.46%{opacity:0;transform:translateY(4px)}38.96%,93%{opacity:1;transform:none}97%,100%{opacity:0}}
+.o3{animation:o3 14.0s ease-out infinite}
+@keyframes pr{0%,43.96%{opacity:0}44.46%,93%{opacity:1}97%,100%{opacity:0}}
+@keyframes bl{0%,49%{opacity:1}50%,100%{opacity:0}}
+.pr{animation:pr 14.0s infinite}.bl{animation:bl 1s steps(1) infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="900" height="340" rx="18" fill="#0d1117"/>
+<rect width="900" height="340" rx="18" fill="url(#glow)"/>
+<rect x="1" y="1" width="898" height="338" rx="17" fill="none" stroke="url(#b)" stroke-width="2" class="pulse"/>
+<text x="40" y="78" class="title" fill="url(#g)">alienware-m14x-lighting</text>
+<text x="42" y="112" class="tag" fill="#9da7b3">Full lighting control for the Alienware M14x R3 on Linux.</text>
+<rect x="40" y="136" width="820" height="188" rx="10" fill="#161b22" stroke="#30363d"/>
+<circle cx="62" cy="154" r="5.5" fill="#ff5f56"/><circle cx="82" cy="154" r="5.5" fill="#ffbd2e"/><circle cx="102" cy="154" r="5.5" fill="#27c93f"/>
+<clipPath id="k0"><rect class="c0" x="64" y="176" width="323.8" height="28"/></clipPath>
+<text x="64" y="196" clip-path="url(#k0)" class="mono" xml:space="preserve"><tspan fill="#ff3b3b">$</tspan> <tspan fill="#e6edf3">alienware-fx effect breathe red</tspan></text>
+<rect class="r0" x="83.3" y="181" width="9" height="19" fill="#ff3b3b" opacity="0"/>
+<text x="64" y="226" class="mono o1" xml:space="preserve" fill="#3fb950">Effect 'breathe' applied (also used at next boot).</text>
+<text x="64" y="256" class="mono o2" xml:space="preserve" fill="#8b949e">The lighting controller runs the animation itself,</text>
+<text x="64" y="286" class="mono o3" xml:space="preserve" fill="#8b949e">nothing keeps running on your computer.</text>
+<g class="pr"><text x="64" y="316" class="mono" fill="#ff3b3b">$</text><rect class="bl" x="83.3" y="301" width="9" height="19" fill="#ff3b3b"/></g>
+</svg>

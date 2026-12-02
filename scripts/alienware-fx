@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""alienware-fx: set every light on the Alienware M14x R3 to one color.
+
+Usage:
+    alienware-fx                    open a numbered menu of colors (pick one by number)
+    alienware-fx white              a color name (multi-word is fine: alienware-fx light blue)
+    alienware-fx 8 3 0              R G B, each 0-15
+    alienware-fx ff8800             hex (if you use '#', quote it: '#ff8800')
+    alienware-fx list               show all color names
+    alienware-fx save sunset        save the color you used LAST under the name "sunset"
+    alienware-fx save sunset 15 6 0 save R G B under a name
+    alienware-fx forget sunset      delete a color you saved
+    alienware-fx restore            go back to the theme you had before first using this
+    alienware-fx effect list        animated effects: breathe, pulse, fade, rainbow, police
+    alienware-fx effect breathe red
+    alienware-fx effect fade red to blue
+    alienware-fx --speed 300 effect breathe white   (higher = slower; 50-1000, default 200)
+
+It rewrites ~/.config/alienfx/mytheme.json and applies it, so the color is also
+what the boot service uses at the next startup. Your saved colors live in
+~/.config/alienfx/colors.json.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ALIENFX = os.environ.get("ALIENFX_BIN", "/usr/local/bin/alienfx")
+CONFIG_DIR = os.path.expanduser("~/.config/alienfx")
+THEME_NAME = "mytheme"
+THEME_PATH = os.path.join(CONFIG_DIR, THEME_NAME + ".json")
+ORIGINAL_PATH = os.path.join(CONFIG_DIR, "mytheme.original.json")
+CUSTOM_PATH = os.path.join(CONFIG_DIR, "colors.json")
+LAST_PATH = os.path.join(CONFIG_DIR, "last_color.json")
+LOG = "/tmp/alienware-fx.log"
+
+RESERVED = {"list", "restore", "save", "forget", "pick", "help", "effect"}
+
+# Each channel is 0-15 (the controller uses 4 bits per channel).
+# These are approximations; adjust with the three-number form if one looks off.
+BUILTIN = {
+    "red": (15, 0, 0),
+    "green": (0, 15, 0),
+    "blue": (0, 0, 15),
+    "white": (15, 15, 15),
+    "cyan": (0, 15, 15),
+    "magenta": (15, 0, 15),
+    "yellow": (15, 15, 0),
+    "orange": (15, 5, 0),
+    "amber": (15, 9, 0),
+    "purple": (8, 0, 15),
+    "pink": (15, 4, 8),
+    "light blue": (0, 8, 15),
+    "violet": (10, 0, 15),
+    "acid green": (8, 15, 0),
+    "banana": (12, 12, 0),
+    "brown": (8, 3, 0),
+    "black": (0, 0, 0),
+    "off": (0, 0, 0),
+}
+
+KEYBOARD_ETC = ["Left Keyboard", "Middle-left Keyboard", "Middle-right Keyboard",
+                "Right Keyboard", "Right Speaker", "Left Speaker", "Logo", "Touchpad"]
+POWER_ZONES = ["Power Button", "HDD LEDs", "Status LEDs"]
+ALL_ZONES = ["Alien Head", "Right Keyboard", "Middle-right Keyboard", "Middle-left Keyboard",
+             "Left Keyboard", "Left Speaker", "Right Speaker", "Logo", "Touchpad"] + POWER_ZONES
+
+
+def die(msg):
+    print("alienware-fx: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def norm(s):
+    """'Light Blue', 'light-blue' and 'lightblue' all match."""
+    return re.sub(r"[\s_\-]+", "", s.strip().lower())
+
+
+def load_custom():
+    try:
+        with open(CUSTOM_PATH) as f:
+            data = json.load(f)
+        return {str(k): tuple(int(x) for x in v) for k, v in data.items()
+                if isinstance(v, (list, tuple)) and len(v) == 3}
+    except FileNotFoundError:
+        return {}
+    except (ValueError, TypeError):
+        print("alienware-fx: warning: could not read %s; ignoring saved colors" % CUSTOM_PATH,
+              file=sys.stderr)
+        return {}
+
+
+def save_custom(data):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump({k: list(v) for k, v in sorted(data.items())}, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, CONFIG_DIR + "/colors.json")
+
+
+def all_colors():
+    """normalized name -> (display name, rgb). Saved colors override built-ins."""
+    out = {}
+    for name, rgb in BUILTIN.items():
+        out[norm(name)] = (name, rgb)
+    for name, rgb in load_custom().items():
+        out[norm(name)] = (name, rgb)
+    return out
+
+
+def valid_rgb(rgb):
+    return len(rgb) == 3 and all(0 <= v <= 15 for v in rgb)
+
+
+def parse_color(args):
+    if not args:
+        die("which color? e.g.: alienware-fx effect breathe red")
+    if len(args) == 3 and all(re.fullmatch(r"-?\d+", a) for a in args):
+        rgb = tuple(int(a) for a in args)
+        if not valid_rgb(rgb):
+            die("each of R G B must be between 0 and 15")
+        return rgb
+    key = norm(" ".join(args))
+    colors = all_colors()
+    if key in colors:
+        return colors[key][1]
+    if len(args) == 1:
+        a = args[0].strip().lower()
+        if re.fullmatch(r"#?[0-9a-f]{6}", a):
+            a = a.lstrip("#")
+            return tuple(round(int(a[i:i + 2], 16) / 255 * 15) for i in (0, 2, 4))
+        if re.fullmatch(r"#[0-9a-f]{3}", a):
+            return tuple(int(c, 16) for c in a[1:])
+    die("unknown color '%s'. See the names with: alienware-fx list" % " ".join(args))
+
+
+def build_theme(rgb):
+    c = list(rgb)
+    dim = [v // 4 for v in c]
+    off = [0, 0, 0]
+    fade_out = [{"type": "morph", "colours": [c, off]}, {"type": "morph", "colours": [off, c]}]
+    sleep = [
+        {"zones": POWER_ZONES, "loop": fade_out},
+        {"zones": KEYBOARD_ETC, "loop": [{"type": "fixed", "colours": [off]}]},
+    ]
+    return {
+        "speed": 200,
+        "Boot": [{"zones": ALL_ZONES, "loop": [{"type": "fixed", "colours": [c]}]}],
+        "AC Sleep": sleep,
+        "AC Charged": [{"zones": POWER_ZONES, "loop": [{"type": "fixed", "colours": [c]}]}],
+        "AC Charging": [{"zones": POWER_ZONES, "loop": [
+            {"type": "morph", "colours": [c, dim]}, {"type": "morph", "colours": [dim, c]}]}],
+        "Battery Sleep": sleep,
+        "Battery On": [{"zones": POWER_ZONES, "loop": [{"type": "fixed", "colours": [c]}]}],
+        "Battery Critical": [{"zones": POWER_ZONES, "loop": [{"type": "blink", "colours": [c]}]}],
+    }
+
+
+def write_theme(theme):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    if os.path.exists(THEME_PATH) and not os.path.exists(ORIGINAL_PATH):
+        shutil.copy2(THEME_PATH, ORIGINAL_PATH)
+        print("Saved your existing theme as %s" % ORIGINAL_PATH)
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump(theme, f, indent=4)
+        f.write("\n")
+    os.replace(tmp, THEME_PATH)
+
+
+def apply_theme():
+    if not os.path.exists(ALIENFX):
+        die("%s not found. Run scripts/reinstall-alienfx.sh first." % ALIENFX)
+    r = subprocess.run([ALIENFX, "-l", LOG, "-t", THEME_NAME])
+    if r.returncode != 0:
+        die("alienfx failed (exit %d). Details: %s" % (r.returncode, LOG))
+
+
+def set_color(rgb, dry=False):
+    theme = build_theme(rgb)
+    if dry:
+        print(json.dumps(theme, indent=2))
+        return
+    write_theme(theme)
+    apply_theme()
+    try:
+        with open(LAST_PATH, "w") as f:
+            json.dump(list(rgb), f)
+    except OSError:
+        pass
+    print("All lights set to %s (also used at next boot)." % list(rgb))
+
+
+def show_list():
+    custom = load_custom()
+    print("Built-in colors:")
+    for name, rgb in BUILTIN.items():
+        print("  %-12s %s" % (name, list(rgb)))
+    print("\nYour saved colors:" + ("" if custom else " (none yet; use: alienware-fx save <name>)"))
+    for name, rgb in sorted(custom.items()):
+        print("  %-12s %s" % (name, list(rgb)))
+
+
+def pick(dry=False):
+    colors = list(all_colors().values())
+    for i, (name, rgb) in enumerate(colors, 1):
+        print("%3d) %-12s %s" % (i, name, list(rgb)))
+    try:
+        ans = input("\nNumber to apply (Enter to cancel): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return
+    if not ans:
+        return
+    if not ans.isdigit() or not 1 <= int(ans) <= len(colors):
+        die("pick a number from 1 to %d" % len(colors))
+    set_color(colors[int(ans) - 1][1], dry)
+
+
+def cmd_save(args):
+    rgb = None
+    if len(args) >= 4 and all(re.fullmatch(r"\d+", a) for a in args[-3:]):
+        rgb = tuple(int(a) for a in args[-3:])
+        name = " ".join(args[:-3])
+        if not valid_rgb(rgb):
+            die("each of R G B must be between 0 and 15")
+    else:
+        name = " ".join(args)
+        try:
+            with open(LAST_PATH) as f:
+                rgb = tuple(int(x) for x in json.load(f))
+        except (OSError, ValueError, TypeError):
+            die("no color used yet to save. Set one first, or give numbers: "
+                "alienware-fx save %s 8 3 0" % (name or "myname"))
+    name = name.strip()
+    if not name:
+        die("give the color a name, e.g.: alienware-fx save sunset")
+    if re.fullmatch(r"[\d\s]+", name):
+        die("a name can't be only numbers")
+    if norm(name) in RESERVED:
+        die("'%s' is a command word; choose another name" % name)
+    if len(name) > 30:
+        die("name too long (30 characters max)")
+    custom = load_custom()
+    custom[name] = rgb
+    save_custom(custom)
+    print("Saved '%s' = %s. Use it with: alienware-fx %s" % (name, list(rgb), name))
+
+
+def cmd_forget(args):
+    name = " ".join(args).strip()
+    if not name:
+        die("which color? e.g.: alienware-fx forget sunset")
+    custom = load_custom()
+    hit = [k for k in custom if norm(k) == norm(name)]
+    if not hit:
+        die("no saved color named '%s' (built-in colors can't be deleted)" % name)
+    for k in hit:
+        del custom[k]
+    save_custom(custom)
+    print("Forgot '%s'." % name)
+
+
+EFFECTS = {
+    "breathe": "fades one color in and out         e.g. effect breathe red",
+    "pulse": "blinks one color                   e.g. effect pulse white",
+    "fade": "morphs between two colors          e.g. effect fade red to blue",
+    "rainbow": "cycles red -> green -> blue       e.g. effect rainbow",
+    "police": "left/right alternate red and blue   e.g. effect police",
+}
+RED, GREEN, BLUE = (15, 0, 0), (0, 15, 0), (0, 0, 15)
+POLICE_A = ["Left Keyboard", "Middle-left Keyboard", "Left Speaker", "Logo"] + POWER_ZONES
+POLICE_B = ["Right Keyboard", "Middle-right Keyboard", "Right Speaker", "Touchpad", "Alien Head"]
+
+
+def load_last():
+    try:
+        with open(LAST_PATH) as f:
+            rgb = tuple(int(x) for x in json.load(f))
+        return rgb if valid_rgb(rgb) else (15, 15, 15)
+    except (OSError, ValueError, TypeError):
+        return (15, 15, 15)
+
+
+def morph_pair(a, b):
+    a, b = list(a), list(b)
+    return [{"type": "morph", "colours": [a, b]}, {"type": "morph", "colours": [b, a]}]
+
+
+def build_effect(name, rest):
+    """Return (Boot blocks, base color used for the power-state blocks)."""
+    if name in ("breathe", "pulse"):
+        c = parse_color(rest) if rest else load_last()
+        if c == (0, 0, 0):
+            die("that color is 'off'; pick a visible color for the effect")
+        if name == "breathe":
+            loop = morph_pair(c, (0, 0, 0))
+        else:
+            loop = [{"type": "blink", "colours": [list(c)]}]
+        return [{"zones": ALL_ZONES, "loop": loop}], c
+    if name == "fade":
+        low = [a.lower() for a in rest]
+        if "to" not in low:
+            die("fade needs two colors separated by 'to', e.g.: alienware-fx effect fade red to blue")
+        i = low.index("to")
+        a, b = parse_color(rest[:i]), parse_color(rest[i + 1:])
+        return [{"zones": ALL_ZONES, "loop": morph_pair(a, b)}], a
+    if name == "rainbow":
+        loop = [{"type": "morph", "colours": [list(x), list(y)]}
+                for x, y in ((RED, GREEN), (GREEN, BLUE), (BLUE, RED))]
+        return [{"zones": ALL_ZONES, "loop": loop}], RED
+    if name == "police":
+        return [{"zones": POLICE_A, "loop": morph_pair(RED, BLUE)},
+                {"zones": POLICE_B, "loop": morph_pair(BLUE, RED)}], RED
+    die("unknown effect '%s'" % name)
+
+
+def cmd_effect(args, speed, dry=False):
+    if not args or args[0].lower() == "list":
+        print("Effects (use: alienware-fx effect <name> ...):")
+        for k, v in EFFECTS.items():
+            print("  %-8s %s" % (k, v))
+        print("\nSpeed: alienware-fx --speed 300 effect breathe red   (higher = slower, 50-1000)")
+        print("Back to a solid color any time: alienware-fx red")
+        return
+    name = args[0].lower()
+    if name not in EFFECTS:
+        die("unknown effect '%s'. See: alienware-fx effect list" % args[0])
+    boot, base = build_effect(name, args[1:])
+    theme = build_theme(base)
+    theme["Boot"] = boot
+    theme["speed"] = speed
+    if dry:
+        print(json.dumps(theme, indent=2))
+        return
+    write_theme(theme)
+    apply_theme()
+    print("Effect '%s' applied (also used at next boot). Back to solid: alienware-fx red" % name)
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    argv = [a for a in argv if a != "--dry-run"]
+    speed = None
+    if "--speed" in argv:
+        i = argv.index("--speed")
+        try:
+            speed = int(argv[i + 1])
+        except (IndexError, ValueError):
+            die("--speed needs a number, e.g.: alienware-fx --speed 300 effect breathe red")
+        if not 50 <= speed <= 1000:
+            die("--speed must be between 50 and 1000 (higher = slower)")
+        del argv[i:i + 2]
+    if speed is not None and (not argv or argv[0].lower() != "effect"):
+        die("--speed only works with an effect, e.g.: alienware-fx --speed 300 effect breathe red")
+    if not argv:
+        if sys.stdin.isatty():
+            pick(dry)
+        else:
+            print(__doc__)
+        return
+    cmd = argv[0].lower()
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__)
+    elif cmd == "list":
+        show_list()
+    elif cmd == "pick":
+        pick(dry)
+    elif cmd == "save":
+        cmd_save(argv[1:])
+    elif cmd == "forget":
+        cmd_forget(argv[1:])
+    elif cmd == "effect":
+        cmd_effect(argv[1:], speed if speed is not None else 200, dry)
+    elif cmd == "restore":
+        if not os.path.exists(ORIGINAL_PATH):
+            die("no saved original theme found at %s" % ORIGINAL_PATH)
+        shutil.copy2(ORIGINAL_PATH, THEME_PATH)
+        apply_theme()
+        print("Restored your original theme and applied it.")
+    else:
+        set_color(parse_color(argv), dry)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

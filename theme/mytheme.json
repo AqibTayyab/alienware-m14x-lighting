@@ -1,0 +1,267 @@
+{
+    "speed": 200,
+    "Boot": [
+        {
+            "zones": [
+                "Alien Head",
+                "Right Keyboard",
+                "Middle-right Keyboard",
+                "Middle-left Keyboard",
+                "Left Keyboard",
+                "Left Speaker",
+                "Right Speaker",
+                "Logo",
+                "Touchpad",
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "fixed",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ],
+    "AC Sleep": [
+        {
+            "zones": [
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "morph",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ],
+                        [
+                            0,
+                            0,
+                            0
+                        ]
+                    ]
+                },
+                {
+                    "type": "morph",
+                    "colours": [
+                        [
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        },
+        {
+            "zones": [
+                "Left Keyboard",
+                "Middle-left Keyboard",
+                "Middle-right Keyboard",
+                "Right Keyboard",
+                "Right Speaker",
+                "Left Speaker",
+                "Logo",
+                "Touchpad"
+            ],
+            "loop": [
+                {
+                    "type": "fixed",
+                    "colours": [
+                        [
+                            0,
+                            0,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ],
+    "AC Charged": [
+        {
+            "zones": [
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "fixed",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ],
+    "AC Charging": [
+        {
+            "zones": [
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "morph",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ],
+                        [
+                            2,
+                            0,
+                            0
+                        ]
+                    ]
+                },
+                {
+                    "type": "morph",
+                    "colours": [
+                        [
+                            2,
+                            0,
+                            0
+                        ],
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ],
+    "Battery Sleep": [
+        {
+            "zones": [
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "morph",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ],
+                        [
+                            0,
+                            0,
+                            0
+                        ]
+                    ]
+                },
+                {
+                    "type": "morph",
+                    "colours": [
+                        [
+                            0,
+                            0,
+                            0
+                        ],
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        },
+        {
+            "zones": [
+                "Left Keyboard",
+                "Middle-left Keyboard",
+                "Middle-right Keyboard",
+                "Right Keyboard",
+                "Right Speaker",
+                "Left Speaker",
+                "Logo",
+                "Touchpad"
+            ],
+            "loop": [
+                {
+                    "type": "fixed",
+                    "colours": [
+                        [
+                            0,
+                            0,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ],
+    "Battery On": [
+        {
+            "zones": [
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "fixed",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ],
+    "Battery Critical": [
+        {
+            "zones": [
+                "Power Button",
+                "HDD LEDs",
+                "Status LEDs"
+            ],
+            "loop": [
+                {
+                    "type": "blink",
+                    "colours": [
+                        [
+                            8,
+                            3,
+                            0
+                        ]
+                    ]
+                }
+            ]
+        }
+    ]
+}

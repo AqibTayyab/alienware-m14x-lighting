@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""alienfx-smart: make the lights follow your battery or CPU temperature.
+
+Usage:
+    alienfx-smart once battery      show what it would do right now (changes nothing)
+    alienfx-smart once temp
+    alienfx-smart start battery     run in the background from now on (starts at each login)
+    alienfx-smart start temp
+    alienfx-smart status            is it running? what did it do lately?
+    alienfx-smart stop              stop it (lights stay at the last color it set)
+
+Battery mode:  cyan = charging, green = full, then green >= 60%, yellow >= 30%,
+               orange >= 15%, red below 15%.
+Temp mode:     blue < 50C, green < 65C, yellow < 75C, orange < 85C, red above.
+               (CPU package temperature; 2C hysteresis so it doesn't flicker at a boundary.)
+
+Every color change is one apply, and every apply writes to the lighting controller's
+memory, whose write endurance is unknown. So this program is deliberately slow:
+it polls every 30 s, needs the new band to hold for 2 polls, waits at least 2 minutes
+between applies, and never applies more than 10 times per hour. While it runs it will
+override colors you set by hand at the next band change; run `alienfx-smart stop` first
+if you want to pick a color yourself.
+
+Edit the numbers in the SETTINGS block at the top of this file to change thresholds.
+"""
+import glob
+import os
+import subprocess
+import sys
+import time
+
+# ----------------------------- SETTINGS -----------------------------
+POLL_SECONDS = float(os.environ.get("SMART_POLL", 30))
+CONFIRM_POLLS = 2            # a new band must be seen this many polls in a row
+MIN_APPLY_INTERVAL = float(os.environ.get("SMART_MIN_INTERVAL", 120))  # seconds between applies
+MAX_APPLIES_PER_HOUR = 10
+
+BATT_FULL = (0, 15, 0)       # green
+BATT_CHARGING = (0, 15, 15)  # cyan
+BATT_BANDS = [(60, (0, 15, 0)), (30, (15, 15, 0)), (15, (15, 5, 0)), (0, (15, 0, 0))]
+
+TEMP_LIMITS = [50, 65, 75, 85]   # degrees C between bands
+TEMP_COLORS = [(0, 0, 15), (0, 15, 0), (15, 15, 0), (15, 5, 0), (15, 0, 0)]
+TEMP_HYST = 2                # degrees
+# --------------------------------------------------------------------
+
+ROOT = os.environ.get("SMART_SYSFS_ROOT", "")
+APPLY_CMD = os.environ.get("SMART_APPLY_CMD", os.path.expanduser("~/.local/bin/alienware-fx"))
+UNIT_DIR = os.path.expanduser("~/.config/systemd/user")
+UNIT_NAME = "alienfx-smart.service"
+
+
+def die(msg):
+    print("alienfx-smart: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def read_file(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+# ------------------------------ readers ------------------------------
+def read_battery():
+    for d in sorted(glob.glob(ROOT + "/sys/class/power_supply/BAT*")):
+        cap, status = read_file(d + "/capacity"), read_file(d + "/status")
+        if cap is not None and cap.isdigit():
+            return int(cap), (status or "Unknown")
+    return None
+
+
+def read_temp():
+    zones = sorted(glob.glob(ROOT + "/sys/class/thermal/thermal_zone*"))
+    pkg, vals = None, []
+    for z in zones:
+        raw = read_file(z + "/temp")
+        if raw is None or not raw.lstrip("-").isdigit():
+            continue
+        t = int(raw) / 1000.0
+        if "x86_pkg_temp" in (read_file(z + "/type") or ""):
+            pkg = t
+        vals.append(t)
+    if pkg is not None:
+        return pkg
+    return max(vals) if vals else None
+
+
+# ------------------------------- bands -------------------------------
+def battery_band(cap, status):
+    s = status.lower()
+    if s == "charging":
+        return "charging", BATT_CHARGING
+    if s in ("full", "not charging"):
+        return "full", BATT_FULL
+    for floor, rgb in BATT_BANDS:
+        if cap >= floor:
+            return "batt-%d" % floor, rgb
+    return "batt-0", BATT_BANDS[-1][1]
+
+
+def temp_index(t, prev=None):
+    idx = sum(1 for lim in TEMP_LIMITS if t >= lim)
+    if prev is not None and idx != prev:
+        if idx > prev and t < TEMP_LIMITS[prev] + TEMP_HYST:
+            idx = prev
+        elif idx < prev and t >= TEMP_LIMITS[prev - 1] - TEMP_HYST:
+            idx = prev
+    return idx
+
+
+class Decider:
+    """Decides when a color change is allowed. Keeps all rate limiting in one place."""
+
+    def __init__(self):
+        self.current = None
+        self.pending = None
+        self.pending_count = 0
+        self.last_apply = 0.0
+        self.applies = []
+
+    def consider(self, band, now):
+        """Return True if the caller should apply this band's color now."""
+        if band == self.current:
+            self.pending, self.pending_count = None, 0
+            return False
+        if band == self.pending:
+            self.pending_count += 1
+        else:
+            self.pending, self.pending_count = band, 1
+        first = self.current is None
+        if not first:
+            if self.pending_count < CONFIRM_POLLS:
+                return False
+            if now - self.last_apply < MIN_APPLY_INTERVAL:
+                return False
+        self.applies = [t for t in self.applies if now - t < 3600]
+        if len(self.applies) >= MAX_APPLIES_PER_HOUR:
+            return False
+        self.current, self.pending, self.pending_count = band, None, 0
+        self.last_apply = now
+        self.applies.append(now)
+        return True
+
+
+def sample(mode, prev_temp_idx=None):
+    """Return (band, rgb, description) or None if the sensor isn't available."""
+    if mode == "battery":
+        r = read_battery()
+        if r is None:
+            return None
+        band, rgb = battery_band(*r)
+        return band, rgb, "battery %d%% (%s)" % r
+    t = read_temp()
+    if t is None:
+        return None
+    idx = temp_index(t, prev_temp_idx)
+    return "temp-%d" % idx, TEMP_COLORS[idx], "CPU %.1f C" % t
+
+
+def apply_color(rgb):
+    if not os.path.exists(APPLY_CMD):
+        print("cannot apply: %s not found" % APPLY_CMD, flush=True)
+        return False
+    r = subprocess.run([APPLY_CMD] + [str(v) for v in rgb], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("apply failed: %s" % (r.stderr or r.stdout).strip(), flush=True)
+        return False
+    return True
+
+
+def run(mode, max_loops=None):
+    d = Decider()
+    n = 0
+    print("smart lighting started: mode=%s poll=%ss" % (mode, POLL_SECONDS), flush=True)
+    while max_loops is None or n < max_loops:
+        prev = None
+        if mode == "temp" and d.current and d.current.startswith("temp-"):
+            prev = int(d.current.split("-")[1])
+        s = sample(mode, prev)
+        if s is None:
+            print("no %s sensor found; stopping" % mode, flush=True)
+            sys.exit(2)
+        band, rgb, desc = s
+        if d.consider(band, time.time()):
+            ok = apply_color(rgb)
+            print("%s -> %s %s%s" % (desc, band, list(rgb), "" if ok else " (FAILED)"), flush=True)
+        n += 1
+        if max_loops is None or n < max_loops:
+            time.sleep(POLL_SECONDS)
+
+
+# --------------------------- service control ---------------------------
+def systemctl(*args):
+    return subprocess.run(["systemctl", "--user"] + list(args), capture_output=True, text=True)
+
+
+def write_unit(mode):
+    os.makedirs(UNIT_DIR, exist_ok=True)
+    me = os.path.abspath(sys.argv[0])
+    with open(os.path.join(UNIT_DIR, UNIT_NAME), "w") as f:
+        f.write("[Unit]\nDescription=AlienFX smart lighting (%s)\n\n"
+                "[Service]\nExecStart=%s run %s\nRestart=on-failure\nRestartSec=30\n\n"
+                "[Install]\nWantedBy=default.target\n" % (mode, me, mode))
+
+
+def cmd_start(mode):
+    if sample(mode) is None:
+        die("no %s sensor found on this machine, so nothing to follow" % mode)
+    if not os.path.exists(APPLY_CMD):
+        die("%s not found. Install alienware-fx first (see README)." % APPLY_CMD)
+    write_unit(mode)
+    systemctl("daemon-reload")
+    r = systemctl("enable", UNIT_NAME)
+    if r.returncode != 0:
+        die("could not enable the service: " + r.stderr.strip())
+    r = systemctl("restart", UNIT_NAME)
+    if r.returncode != 0:
+        die("could not start the service: " + r.stderr.strip())
+    print("Smart lighting is on (mode: %s). It starts automatically at login." % mode)
+    print("See it work: alienfx-smart status    Stop it: alienfx-smart stop")
+
+
+def cmd_stop():
+    systemctl("disable", "--now", UNIT_NAME)
+    print("Smart lighting stopped. The lights stay at the last color it set.")
+    print("Pick a color yourself with: alienware-fx red")
+
+
+def cmd_status():
+    active = systemctl("is-active", UNIT_NAME).stdout.strip() or "unknown"
+    enabled = systemctl("is-enabled", UNIT_NAME).stdout.strip() or "not installed"
+    print("service: %s, enabled: %s" % (active, enabled))
+    out = subprocess.run(["journalctl", "--user", "-u", UNIT_NAME, "-n", "8", "--no-pager", "-o", "cat"],
+                         capture_output=True, text=True).stdout.strip()
+    print(out if out else "(no log lines yet)")
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    cmd = argv[0]
+    mode = argv[1].lower() if len(argv) > 1 else ""
+    if cmd in ("once", "start", "run") and mode not in ("battery", "temp"):
+        die("choose a mode: battery or temp")
+    if cmd == "once":
+        s = sample(mode)
+        if s is None:
+            die("no %s sensor found on this machine" % mode)
+        band, rgb, desc = s
+        print("%s -> would show %s %s" % (desc, band, list(rgb)))
+    elif cmd == "run":
+        run(mode)
+    elif cmd == "start":
+        cmd_start(mode)
+    elif cmd == "stop":
+        cmd_stop()
+    elif cmd == "status":
+        cmd_status()
+    else:
+        die("unknown command '%s'. Try: alienfx-smart help" % cmd)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
